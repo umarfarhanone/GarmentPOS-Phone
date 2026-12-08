@@ -1,9 +1,10 @@
 // Garment POS Online - owner's phone. Reads the summary the shop computers put in the
-// shop's Supabase cloud (table gpos_summary) with a view-only login. Never writes.
+// shop's Supabase cloud (table gpos_summary). This app only ever reads.
 //
 // Setup: the shop computer (Settings > Cloud sync > Owner's phone) shows a link / QR
 // code: <this page>#c=<cloud address + public key>. The part after '#' stays on the
-// phone. Then: sign in once with the view-only login; the phone stays signed in.
+// phone. Then: sign in once with the shop's cloud login (the same one as the shop
+// computers); the phone stays signed in.
 import * as L from "./logic.js"
 
 const CFG_KEY = "gpos_phone_cfg"
@@ -117,7 +118,6 @@ const ui = {
 	offline: false,
 	loading: false,
 	error: "",
-	viewerWarn: false,
 }
 
 const SHOP_LABEL = { all: "Both shops", A: "Shop 1", B: "Shop 2" }
@@ -150,14 +150,6 @@ async function load({ quiet = false } = {}) {
 	paint()
 }
 
-async function checkViewer() {
-	try {
-		ui.viewerWarn = (await call("/rest/v1/rpc/gpos_is_viewer", { method: "POST", body: {} })) === false
-	} catch (_) {
-		ui.viewerWarn = false
-	}
-}
-
 // ---------------------------------------------------------------- screens
 const app = () => $("#app")
 
@@ -177,7 +169,7 @@ function paintLogin(message = "") {
 		<form class="center-card" id="login" autocomplete="on">
 			<div class="logo">${ICON}</div>
 			<h1>Garment POS</h1>
-			<p class="muted">Sign in once with your <b>view-only phone login</b>. The phone stays signed in.</p>
+			<p class="muted">Sign in once with your <b>shop's cloud login</b> (the same email and password as the shop computers). The phone stays signed in.</p>
 			<label>Email<input id="email" type="email" inputmode="email" autocomplete="username" value="${esc((session && session.email) || "")}" required></label>
 			<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
 			<button class="btn" type="submit">Sign in</button>
@@ -190,7 +182,6 @@ function paintLogin(message = "") {
 		$("#msg").textContent = "Signing in…"
 		try {
 			await signIn($("#email").value.trim(), $("#password").value)
-			await checkViewer()
 			await load()
 		} catch (err) {
 			btn.disabled = false
@@ -410,7 +401,6 @@ function paint() {
 	const s = ui.summary
 	const scrollY = window.scrollY
 	let body = ""
-	if (ui.viewerWarn) body += `<div class="notice">This login can change the shops. For the phone, use a <b>view-only login</b> (ask Promettis).</div>`
 	if (ui.error) body += `<div class="notice">${esc(ui.error)}</div>`
 	if (s) {
 		const d = s.data
@@ -515,7 +505,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").ca
 if (cfg && session) {
 	ui.summary = store.get(LAST_KEY)
 	paint()
-	checkViewer().then(() => load({ quiet: !!ui.summary }))
+	load({ quiet: !!ui.summary })
 } else {
 	paint()
 }
