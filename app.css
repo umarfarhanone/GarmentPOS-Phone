@@ -151,4 +151,6 @@ tr.zero td { color: var(--muted); }
 .center-card label { text-align: left; font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .center-card input { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); outline: none; font-size: 16px; }
 .center-card input:focus { border-color: var(--brand); }
+.center-card label.check { flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: var(--ink, inherit); cursor: pointer; }
+.center-card label.check input { width: 20px; height: 20px; padding: 0; margin: 0; accent-color: var(--brand); }
 .msg { min-height: 20px; font-size: 13.5px; color: var(--bad); }
