@@ -14,20 +14,34 @@ const REFRESH_MS = 60 * 1000
 
 const $ = (sel, root = document) => root.querySelector(sel)
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
-const store = {
+const box = (area) => ({
 	get(k) {
 		try {
-			return JSON.parse(localStorage.getItem(k) || "null")
+			return JSON.parse(area().getItem(k) || "null")
 		} catch (_) {
 			return null
 		}
 	},
 	set(k, v) {
 		try {
-			if (v == null) localStorage.removeItem(k)
-			else localStorage.setItem(k, JSON.stringify(v))
+			if (v == null) area().removeItem(k)
+			else area().setItem(k, JSON.stringify(v))
 		} catch (_) {}
 	},
+})
+const store = box(() => localStorage) // kept on the phone
+const temp = box(() => sessionStorage) // gone when the app is closed
+
+// "Remember me": the sign-in (and the last numbers) are kept on the phone; without
+// it they last until the app is closed, and the next time it asks again.
+const signedIn = {
+	load: () => store.get(SESSION_KEY) || temp.get(SESSION_KEY),
+	save(s) {
+		const keepIt = !s || s.remember !== false
+		;(keepIt ? store : temp).set(SESSION_KEY, s)
+		;(keepIt ? temp : store).set(SESSION_KEY, null)
+	},
+	last: () => (session && session.remember === false ? temp : store),
 }
 
 // ---------------------------------------------------------------- the shop's cloud
@@ -45,7 +59,7 @@ function configFromLink() {
 
 let cfg = configFromLink() || store.get(CFG_KEY)
 if (cfg) store.set(CFG_KEY, cfg)
-let session = store.get(SESSION_KEY)
+let session = signedIn.load()
 
 class CloudError extends Error {
 	constructor(message, status) {
@@ -72,9 +86,23 @@ async function call(path, { method = "GET", body, auth = true } = {}) {
 	return json
 }
 
-function keep(json) {
-	session = { access: json.access_token, refresh: json.refresh_token, until: Date.now() + Number(json.expires_in || 3600) * 1000, email: json.user && json.user.email }
-	store.set(SESSION_KEY, session)
+function keep(json, remember = session ? session.remember !== false : true) {
+	session = {
+		access: json.access_token,
+		refresh: json.refresh_token,
+		until: Date.now() + Number(json.expires_in || 3600) * 1000,
+		email: json.user && json.user.email,
+		remember,
+	}
+	signedIn.save(session)
+}
+
+function forget() {
+	session = null
+	store.set(SESSION_KEY, null)
+	temp.set(SESSION_KEY, null)
+	store.set(LAST_KEY, null)
+	temp.set(LAST_KEY, null)
 }
 
 async function token() {
@@ -84,8 +112,9 @@ async function token() {
 			keep(await call("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: session.refresh }, auth: false }))
 		} catch (err) {
 			if (err.status === 400 || err.status === 401) {
-				session = null
-				store.set(SESSION_KEY, null)
+				const email = session && session.email
+				forget()
+				session = email ? { email } : null // keeps the email in the box
 				throw new CloudError("Sign in again", 401)
 			}
 			throw err
@@ -94,9 +123,10 @@ async function token() {
 	return session.access
 }
 
-async function signIn(email, password) {
+async function signIn(email, password, remember = true) {
 	try {
-		keep(await call("/auth/v1/token?grant_type=password", { method: "POST", body: { email, password }, auth: false }))
+		keep(await call("/auth/v1/token?grant_type=password", { method: "POST", body: { email, password }, auth: false }), remember)
+		store.set("gpos_phone_email", email) // to fill the box next time
 	} catch (err) {
 		if (err.status === 400) throw new Error("Wrong email or password")
 		throw err
@@ -132,7 +162,7 @@ async function load({ quiet = false } = {}) {
 		ui.summary = s
 		ui.offline = false
 		ui.error = s ? "" : "No numbers yet. They appear about a minute after a shop computer with version 1.0.3 or newer is on and connected."
-		if (s) store.set(LAST_KEY, s)
+		if (s) signedIn.last().set(LAST_KEY, s)
 	} catch (err) {
 		if (err.status === 401) {
 			ui.loading = false
@@ -141,7 +171,7 @@ async function load({ quiet = false } = {}) {
 		if (/gpos_summary|schema cache|relation/i.test(err.message)) {
 			ui.error = "The cloud is not ready for the phone yet: run cloud/supabase-setup.sql again in Supabase."
 		} else {
-			ui.summary = ui.summary || store.get(LAST_KEY)
+			ui.summary = ui.summary || signedIn.last().get(LAST_KEY)
 			ui.offline = true
 		}
 	} finally {
@@ -169,9 +199,10 @@ function paintLogin(message = "") {
 		<form class="center-card" id="login" autocomplete="on">
 			<div class="logo">${ICON}</div>
 			<h1>Garment POS</h1>
-			<p class="muted">Sign in once with your <b>shop's cloud login</b> (the same email and password as the shop computers). The phone stays signed in.</p>
-			<label>Email<input id="email" type="email" inputmode="email" autocomplete="username" value="${esc((session && session.email) || "")}" required></label>
+			<p class="muted">Sign in with your <b>shop's cloud login</b> (the same email and password as the shop computers).</p>
+			<label>Email<input id="email" type="email" inputmode="email" autocomplete="username" value="${esc((session && session.email) || store.get("gpos_phone_email") || "")}" required></label>
 			<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+			<label class="check"><input id="remember" type="checkbox" checked> Remember me</label>
 			<button class="btn" type="submit">Sign in</button>
 			<p class="msg" id="msg">${esc(message)}</p>
 		</form>`
@@ -181,7 +212,7 @@ function paintLogin(message = "") {
 		btn.disabled = true
 		$("#msg").textContent = "Signing in…"
 		try {
-			await signIn($("#email").value.trim(), $("#password").value)
+			await signIn($("#email").value.trim(), $("#password").value, $("#remember").checked)
 			await load()
 		} catch (err) {
 			btn.disabled = false
@@ -451,9 +482,7 @@ document.addEventListener("click", (e) => {
 		paint()
 	} else if (b.dataset.act === "signout") {
 		if (confirm("Sign out of the shops on this phone?")) {
-			session = null
-			store.set(SESSION_KEY, null)
-			store.set(LAST_KEY, null)
+			forget()
 			ui.summary = null
 			paintLogin()
 		}
@@ -502,8 +531,8 @@ const I_REPORT = svg(`<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>`)
 
 // ---------------------------------------------------------------- start
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {})
-if (cfg && session) {
-	ui.summary = store.get(LAST_KEY)
+if (cfg && session && session.refresh) {
+	ui.summary = signedIn.last().get(LAST_KEY)
 	paint()
 	load({ quiet: !!ui.summary })
 } else {
