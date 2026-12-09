@@ -236,9 +236,9 @@ function header(s) {
 	const name = ui.shop === "A" || ui.shop === "B" ? `${base} (${ui.shop})` : base
 	const seen = (code) => {
 		const iso = s && s.seen[code]
-		if (!iso) return `<span class="dot off"></span>${SHOP_LABEL[code]}: no data`
+		if (!iso) return `<span><span class="dot off"></span>${SHOP_LABEL[code]}: no data</span>`
 		const fresh = Date.now() - Date.parse(iso) < 10 * 60 * 1000
-		return `<span class="dot ${fresh ? "on" : "off"}"></span>${SHOP_LABEL[code]} ${fresh ? "on" : "seen " + L.ago(iso)}`
+		return `<span><span class="dot ${fresh ? "on" : "off"}"></span>${SHOP_LABEL[code]} ${fresh ? "online" : "seen " + L.ago(iso)}</span>`
 	}
 	return `
 		<header class="top">
