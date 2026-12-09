@@ -183,9 +183,16 @@ async function load({ quiet = false } = {}) {
 // ---------------------------------------------------------------- screens
 const app = () => $("#app")
 
+/** The shops' name the phone saw last ("ZYYN STORE"), else the program's name. */
+function lastTitle() {
+	const last = store.get(LAST_KEY)
+	return (last && last.data && last.data.title) || "Garment POS"
+}
+
 function paintNoLink() {
 	app().innerHTML = `
 		<div class="center-card">
+			${themeButton("theme-corner")}
 			<div class="logo">${ICON}</div>
 			<h1>Garment POS</h1>
 			<p class="muted">Open this app with the link from your shop computer:</p>
@@ -197,8 +204,9 @@ function paintNoLink() {
 function paintLogin(message = "") {
 	app().innerHTML = `
 		<form class="center-card" id="login" autocomplete="on">
+			${themeButton("theme-corner")}
 			<div class="logo">${ICON}</div>
-			<h1>Garment POS</h1>
+			<h1>${esc(lastTitle())}</h1>
 			<p class="muted">Sign in with your <b>shop's cloud login</b> (the same email and password as the shop computers).</p>
 			<label>Email<input id="email" type="email" inputmode="email" autocomplete="username" value="${esc((session && session.email) || store.get("gpos_phone_email") || "")}" required></label>
 			<label>Password<input id="password" type="password" autocomplete="current-password" required></label>
@@ -223,7 +231,9 @@ function paintLogin(message = "") {
 
 function header(s) {
 	const d = s && s.data
-	const name = d && d.shops && d.shops.A ? d.shops.A.name : "Garment POS"
+	// "ZYYN STORE", with (A) / (B) while one shop is shown
+	const base = (d && d.title) || (d && d.shops && d.shops.A ? d.shops.A.name : "") || "Garment POS"
+	const name = ui.shop === "A" || ui.shop === "B" ? `${base} (${ui.shop})` : base
 	const seen = (code) => {
 		const iso = s && s.seen[code]
 		if (!iso) return `<span class="dot off"></span>${SHOP_LABEL[code]}: no data`
@@ -235,11 +245,28 @@ function header(s) {
 			<div class="top-row">
 				<div class="brand"><div class="logo sm">${ICON}</div><div><div class="name">${esc(name)}</div>
 				<div class="sub">${ui.offline ? "Offline: last saved numbers" : s ? "Updated " + esc(L.ago(s.updated_at)) : ui.loading ? "Loading…" : ""}</div></div></div>
-				<button class="icon-btn" data-act="refresh" aria-label="Refresh">${ui.loading ? SPIN : REFRESH}</button>
+				<div class="top-actions">
+					${themeButton("icon-btn")}
+					<button class="icon-btn" data-act="refresh" aria-label="Refresh">${ui.loading ? SPIN : REFRESH}</button>
+				</div>
 			</div>
 			${s ? `<div class="seen">${seen("A")}${d.shops && d.shops.B ? seen("B") : ""}</div>` : ""}
 			<div class="seg">${["all", "A", "B"].map((k) => `<button class="${ui.shop === k ? "on" : ""}" data-shop="${k}">${SHOP_LABEL[k]}</button>`).join("")}</div>
 		</header>`
+}
+
+// ---------------------------------------------------------------- light / dark
+const THEME_KEY = "gpos_phone_theme"
+const isDark = () => document.documentElement.dataset.theme === "dark"
+function themeButton(cls) {
+	return `<button type="button" class="${cls}" data-act="theme" aria-label="${isDark() ? "Light mode" : "Dark mode"}">${isDark() ? I_SUN : I_MOON}</button>`
+}
+function toggleTheme() {
+	const next = isDark() ? "light" : "dark"
+	document.documentElement.dataset.theme = next
+	try { localStorage.setItem(THEME_KEY, next) } catch (_) {}
+	const meta = document.querySelector('meta[name="theme-color"]')
+	if (meta) meta.content = next === "dark" ? "#3730a3" : "#4f46e5"
 }
 
 function tabs() {
@@ -275,7 +302,7 @@ function bars(days, key = "sales") {
 function figures(t, { salaries = false } = {}) {
 	return `
 		<div class="grid">
-			${stat("Sales", L.money(t.sales), `${L.num(t.bills)} bill${t.bills === 1 ? "" : "s"} · ${L.num(t.pieces)} pcs`, "big")}
+			${stat("Sales", L.money(t.sales), `${L.num(t.bills)} bill${t.bills === 1 ? "" : "s"} · ${L.num(t.pieces)} pcs`, "hero")}
 			${stat(t.profit >= 0 ? "Profit" : "Loss", L.money(Math.abs(t.profit)), t.sales > 0 ? `${t.margin.toFixed(1)}% of sales` : "", t.profit >= 0 ? "good big" : "bad big")}
 			${stat("Cost of goods sold", L.money(t.cost))}
 			${stat("Cash taken", L.money(t.cash))}
@@ -477,6 +504,12 @@ document.addEventListener("click", (e) => {
 		paint()
 	} else if (b.dataset.act === "refresh") {
 		load()
+	} else if (b.dataset.act === "theme") {
+		toggleTheme()
+		for (const el of document.querySelectorAll('[data-act="theme"]')) {
+			el.innerHTML = isDark() ? I_SUN : I_MOON
+			el.setAttribute("aria-label", isDark() ? "Light mode" : "Dark mode")
+		}
 	} else if (b.dataset.act === "more") {
 		ui.limit += 100
 		paint()
@@ -527,6 +560,8 @@ const SPIN = `<span class="spin">${svg(`<path d="M21 12a9 9 0 1 1-9-9"/>`)}</spa
 const I_TODAY = svg(`<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>`)
 const I_STOCK = svg(`<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>`)
 const I_BILLS = svg(`<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>`)
+const I_MOON = svg(`<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>`, 20)
+const I_SUN = svg(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>`, 20)
 const I_REPORT = svg(`<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>`)
 
 // ---------------------------------------------------------------- start
