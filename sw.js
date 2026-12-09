@@ -1,7 +1,7 @@
 // The app's own files are kept on the phone, so it opens at once (also with no
 // signal: it then shows the last numbers it saw). The shop numbers themselves always
 // come fresh from the cloud: requests to other addresses are not touched here.
-const CACHE = "gpos-phone-v1"
+const CACHE = "gpos-phone-v2"
 const FILES = ["./", "./index.html", "./app.js", "./logic.js", "./app.css", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"]
 
 self.addEventListener("install", (e) => {
