@@ -77,6 +77,7 @@ h3 { font-size: 15px; margin: 0 0 10px; }
 .stat.bad .value { color: var(--bad); }
 .stat.warn .value { color: var(--warn); }
 .grid.three .stat .value { font-size: 14.5px; }
+.stat.wide { grid-column: 1 / -1; }
 .line { display: flex; justify-content: space-between; align-items: center; padding: 10px 2px 0; margin-top: 10px; border-top: 1px solid var(--line); }
 .pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: var(--brand-soft); color: var(--brand); vertical-align: 2px; margin-left: 4px; }
 .pill.bad { background: rgba(220,38,38,.12); color: var(--bad); }
