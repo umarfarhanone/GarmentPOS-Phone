@@ -159,7 +159,7 @@ async function load({ quiet = false } = {}) {
 	if (!quiet) paint()
 	try {
 		const rows = await call("/rest/v1/gpos_summary?select=code,data,updated_at,seen_at")
-		const s = L.pickSummary(rows)
+		const s = L.pickSummary(rows, { today: localToday() })
 		ui.summary = s
 		ui.offline = false
 		ui.error = s ? "" : "No numbers yet. They appear about a minute after a shop computer with version 1.0.3 or newer is on and connected."
@@ -173,6 +173,7 @@ async function load({ quiet = false } = {}) {
 			ui.error = "The cloud is not ready for the phone yet: run cloud/supabase-setup.sql again in Supabase."
 		} else {
 			ui.summary = ui.summary || signedIn.last().get(LAST_KEY)
+			if (ui.summary && ui.summary.data) ui.summary.data.today = localToday()
 			ui.offline = true
 		}
 	} finally {
@@ -420,7 +421,8 @@ function billDetail(b) {
 
 // ---------------------------------------------------------------- all bills (read from the cloud)
 const bills = {
-	range: "today",
+	range: "latest",
+	page: 1,
 	from: null,
 	to: null,
 	query: "",
@@ -437,6 +439,7 @@ function billAsk(d) {
 	const today = (d && d.today) || localToday()
 	const s = B.searchQuery(bills.query, ui.shop)
 	if (bills.query.trim()) return s ? { key: `q|${s.query}`, search: s } : { key: "bad", bad: true }
+	if (bills.range === "latest") return { key: `l|${ui.shop}`, latest: B.latestQuery({ shop: ui.shop, limit: 130 }) }
 	const r = L.ranges(today)[bills.range]
 	const from = r ? r.from : bills.from || today
 	const to = r ? r.to : bills.to || today
@@ -463,6 +466,8 @@ async function loadBills({ force = false } = {}) {
 		let rows = []
 		if (ask.search) {
 			rows = (await call(ask.search.query)) || []
+		} else if (ask.latest) {
+			rows = (await call(ask.latest)) || []
 		} else {
 			for (let offset = 0; offset < 200000; offset += B.PAGE_SIZE) {
 				const page = (await call(B.rangeQuery({ from: ask.from, to: ask.to, shop: ui.shop, offset }))) || []
@@ -471,9 +476,9 @@ async function loadBills({ force = false } = {}) {
 			}
 		}
 		if (bills.busy !== ask.key) return // asked for something else meanwhile
-		bills.list = rows.filter(B.isBill).map((r) => B.toBill(r, bills.names))
+		bills.list = rows.filter(B.isBill).map((r) => B.toBill(r, bills.names)).slice(0, ask.latest ? 100 : Infinity)
+		if (bills.loaded !== ask.key) bills.page = 1 // a refresh keeps the page
 		bills.loaded = ask.key
-		bills.limit = 100
 	} catch (err) {
 		if (err.status === 401) {
 			bills.busy = false
@@ -509,32 +514,57 @@ function screenBills(d) {
 	const fresh = bills.loaded === ask.key && bills.list
 	const list = fresh ? bills.list : []
 	const t = B.sumUp(list)
-	const shown = list.slice(0, bills.limit)
+	const pg = B.pageOf(list, bills.page)
+	const shopNote = (s) => (s && s !== "all" ? ` · ${SHOP_LABEL[s]}` : " · Both shops")
 	const title = ask.search
-		? `Bill number “${esc(bills.query.trim())}”${ask.search.shop !== "all" ? ` · ${SHOP_LABEL[ask.search.shop]}` : ""}`
-		: `${esc(ask.from === ask.to ? L.niceDate(ask.from) : `${L.niceDate(ask.from)} – ${L.niceDate(ask.to)}`)} · ${SHOP_LABEL[ui.shop]}`
+		? `Bill no. “${esc(bills.query.trim())}”${shopNote(ask.search.shop)}`
+		: ask.latest
+			? `Latest ${L.num(list.length || 100)} bills${shopNote(ui.shop)}`
+			: `${esc(ask.from === ask.to ? L.niceDate(ask.from) : `${L.niceDate(ask.from)} – ${L.niceDate(ask.to)}`)}${shopNote(ui.shop)}`
 	let body
-	if (ask.bad) body = `<p class="muted">Type a bill number, for example 2335 or A-2335.</p>`
+	if (ask.bad) body = `<p class="muted pad">Type a bill number, for example 2335 or A-2335.</p>`
 	else if (bills.error && !fresh) body = `<div class="notice">${esc(bills.error)}</div>`
 	else if (!fresh) body = `<div class="loading">${SPIN}<span>Loading the bills…</span></div>`
-	else if (!list.length) body = `<p class="muted">${ask.search ? "No bill with this number." : "No bills on these days."}</p>`
+	else if (!list.length) body = `<p class="muted pad">${ask.search ? "No bill with this number." : "No bills on these days."}</p>`
 	else {
-		body = `<div class="list">${shown.map(billRow).join("")}</div>
-			${list.length > shown.length ? `<button class="btn ghost more" data-act="morebills">Show more (${L.num(list.length - shown.length)} left)</button>` : ""}`
+		body = `
+			<div class="list-bar"><span>${L.num(pg.first)}–${L.num(pg.last)} of ${L.num(pg.total)}</span><span>Page ${pg.page} of ${pg.pages}</span></div>
+			<div class="list">${pg.items.map(billRow).join("")}</div>
+			${pager(pg)}`
 	}
+	const ranges = [["latest", "Latest"], ["today", "Today"], ["yesterday", "Yesterday"], ["month", "This month"], ["lastmonth", "Last month"], ["custom", "Dates…"]]
 	return `
 		<section>
 			<input class="search" id="billq" type="search" inputmode="numeric" placeholder="Search bill number" value="${esc(bills.query)}" autocomplete="off">
-			${bills.query.trim() ? "" : `<div class="chips wrap">${Object.entries(r).map(([k, v]) => `<button class="${bills.range === k ? "on" : ""}" data-billrange="${k}">${v.label}</button>`).join("")}<button class="${bills.range === "custom" ? "on" : ""}" data-billrange="custom">Dates…</button></div>
+			${bills.query.trim() ? "" : `<div class="range-grid">${ranges.map(([k, l]) => `<button class="${bills.range === k ? "on" : ""}" data-billrange="${k}">${l}</button>`).join("")}</div>
 			${bills.range === "custom" ? `<div class="dates"><label>From<input type="date" id="bfrom" value="${esc(ask.from)}" max="${esc(localToday())}"></label><label>To<input type="date" id="bto" value="${esc(ask.to)}" max="${esc(localToday())}"></label></div>` : ""}`}
-			<h2>${title}</h2>
-			${fresh && list.length ? `<div class="grid">
-				${stat("Sales", L.money(t.net), `${L.num(t.bills)} bill${t.bills === 1 ? "" : "s"} · ${L.num(t.pieces)} pcs`, "hero")}
-				${stat("Returns", L.money(t.returned), `${L.num(t.returns)} return${t.returns === 1 ? "" : "s"}${t.voids ? ` · ${L.num(t.voids)} void` : ""}`)}
+			<div class="sum-title">${title}</div>
+			${fresh && list.length ? `<div class="bill-sum">
+				<div class="label">Net sales <span>(sales − returns)</span></div>
+				<div class="value">${L.money(t.net)}</div>
+				<div class="bill-sum-row">
+					<div><b>${L.num(t.bills)}</b><span>Bill${t.bills === 1 ? "" : "s"}</span></div>
+					<div><b>${L.num(t.pieces)}</b><span>Pieces</span></div>
+					<div><b>${L.money(t.returned)}</b><span>${L.num(t.returns)} return${t.returns === 1 ? "" : "s"}</span></div>
+				</div>
+				${t.voids ? `<div class="bill-sum-note">${L.num(t.voids)} voided bill${t.voids === 1 ? "" : "s"} not counted</div>` : ""}
 			</div>` : ""}
 		</section>
 		${body}`
 }
+
+/** ‹ 1 2 3 … 10 ›  (10 bills a page) */
+function pager(pg) {
+	if (pg.pages <= 1) return ""
+	const btn = (p, label, cls = "") => `<button class="${cls}" data-billpage="${p}" ${p < 1 || p > pg.pages ? "disabled" : ""} aria-label="Page ${p}">${label}</button>`
+	return `<nav class="pager">
+		${btn(pg.page - 1, "‹", "arrow")}
+		${B.pageButtons(pg.page, pg.pages).map((p) => (p == null ? `<span class="gap">…</span>` : btn(p, p, p === pg.page ? "on" : ""))).join("")}
+		${btn(pg.page + 1, "›", "arrow")}
+	</nav>`
+}
+
+const pcs = (n) => `${L.num(n)} pc${Math.abs(Number(n)) === 1 ? "" : "s"}`
 
 function billRow(b) {
 	const key = `bill:${b.id}`
@@ -546,11 +576,19 @@ function billRow(b) {
 		else if (det.error) inner = `<div class="bill"><div class="muted small">Could not load the items (${esc(det.error)}). Tap the bill again.</div></div>`
 		else inner = billDetail(Object.assign({}, b, det))
 	}
-	return `<div class="item ${open ? "open" : ""} ${b.void ? "void" : ""}">
+	const ret = b.type === "return"
+	const kind = b.void ? "Voided" : ret ? "Return" : "Sale"
+	return `<div class="item bill-item ${open ? "open" : ""} ${b.void ? "void" : ""}">
 		<button class="item-head" data-bill="${esc(b.id)}">
-			<div class="item-main"><div class="title">${esc(b.no)} ${b.type === "return" ? `<span class="pill">return</span>` : ""}${b.void ? `<span class="pill bad">void</span>` : ""}</div>
-			<div class="muted small">${esc(L.billTime(b.at))}${b.cashier ? ` · ${esc(b.cashier)}` : ""} · ${L.num(b.qty)} pcs</div></div>
-			<div class="amount ${b.type === "return" ? "bad" : ""}">${b.type === "return" ? "−" : ""}${L.money(b.total)}</div>
+			<span class="bill-ico ${ret ? "ret" : ""}">${ret ? I_RETURN : I_BILLS}</span>
+			<div class="item-main">
+				<div class="title">${esc(b.no)}</div>
+				<div class="muted small">${esc(L.billTime(b.at))} · ${pcs(b.qty)}${b.cashier ? ` · ${esc(b.cashier)}` : ""}</div>
+			</div>
+			<div class="bill-right">
+				<div class="amount ${ret ? "bad" : ""}">${ret ? "−" : ""}${L.money(b.total)}</div>
+				<div class="kind ${b.void ? "void" : ret ? "ret" : ""}">${kind}</div>
+			</div>
 		</button>
 		${inner}
 	</div>`
@@ -645,9 +683,11 @@ document.addEventListener("click", (e) => {
 			loadDetail(b.dataset.bill)
 		}
 		paint()
-	} else if (b.dataset.act === "morebills") {
-		bills.limit += 200
+	} else if (b.dataset.billpage) {
+		bills.page = Number(b.dataset.billpage) || 1
 		paint()
+		const top = document.querySelector(".list-bar")
+		if (top) window.scrollTo(0, Math.max(0, top.getBoundingClientRect().top + window.scrollY - 150))
 	} else if (b.dataset.filter) {
 		ui.filter = b.dataset.filter
 		ui.limit = 60
@@ -736,6 +776,7 @@ const I_STOCK = svg(`<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M
 const I_BILLS = svg(`<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>`)
 const I_MOON = svg(`<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>`, 20)
 const I_SUN = svg(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>`, 20)
+const I_RETURN = svg(`<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>`, 18)
 const I_REPORT = svg(`<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>`)
 
 // ---------------------------------------------------------------- start
