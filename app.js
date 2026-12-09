@@ -321,10 +321,10 @@ function screenStock(d) {
 	const both = false // one stock for both shops: no Shop 1 / Shop 2 columns
 	return `
 		<section>
-			<div class="grid three">
-				${stat("Pieces", L.num(st.pieces))}
-				${stat("At sale price", L.money(st.retail))}
-				${stat("At cost", L.money(st.cost))}
+			<div class="grid">
+				${stat("Pieces", L.num(st.pieces), "", "big wide")}
+				${stat("Value at sale price", L.money(st.retail))}
+				${stat("Value at cost", L.money(st.cost))}
 			</div>
 			<input class="search" id="q" type="search" placeholder="Search code, name, colour, size" value="${esc(ui.query)}" autocomplete="off">
 			<div class="chips">${[["in", "In stock"], ["all", "All"], ["out", "Sold out"]].map(([k, l]) => `<button class="${ui.filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}</div>
