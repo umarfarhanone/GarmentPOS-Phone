@@ -7,14 +7,40 @@
 //   best30   [code, description, color, qtyA, qtyB, amountA, amountB]
 //   low      [description, size, on hand, sold in 30 days, days of cover]
 
-/** Of the two shop rows, the newest summary; and when each shop computer was last seen. */
-export function pickSummary(rows) {
+/**
+ * The numbers to show from the two shop computers' summaries, and when each was last seen.
+ *   * each shop's sales by day come from THAT shop's own computer (it made those bills),
+ *     so the totals never jump between one computer's numbers and the other's (one of them
+ *     just switched on and still catching up, or with a wrong clock)
+ *   * stock, latest bills, best sellers: the newest summary
+ *   * "today" is the phone's own date (given by the app), never a shop computer's clock
+ */
+export function pickSummary(rows, { today = null } = {}) {
 	const list = (Array.isArray(rows) ? rows : []).filter((r) => r && r.data && r.data.v)
 	if (!list.length) return null
-	const newest = list.reduce((a, b) => (Date.parse(b.updated_at) > Date.parse(a.updated_at) ? b : a))
+	// the most up-to-date computer: the one whose newest bill is the latest (a computer that is
+	// behind, or whose clock is wrong, has older bill times); then the one that reported last
+	const lastBill = (r) => String((r.data.bills && r.data.bills[0] && r.data.bills[0].at) || "")
+	const newest = list.reduce((a, b) => {
+		const la = lastBill(a)
+		const lb = lastBill(b)
+		if (la !== lb) return lb > la ? b : a
+		return Date.parse(b.updated_at) > Date.parse(a.updated_at) ? b : a
+	})
 	const seen = { A: null, B: null }
-	for (const r of list) seen[r.code === "B" ? "B" : "A"] = r.seen_at || r.updated_at || null
-	return { data: newest.data, updated_at: newest.updated_at, seen }
+	const own = { A: null, B: null }
+	for (const r of list) {
+		const code = r.code === "B" ? "B" : "A"
+		seen[code] = r.seen_at || r.updated_at || null
+		own[code] = r
+	}
+	const data = Object.assign({}, newest.data)
+	if (own.A && own.B) {
+		const mine = (code) => ((own[code].data && own[code].data.days) || []).filter((d) => d[1] === code)
+		data.days = [...mine("A"), ...mine("B")].sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : b[0].localeCompare(a[0])))
+	}
+	if (today) data.today = today
+	return { data, updated_at: newest.updated_at, seen }
 }
 
 const inShop = (shop, rowShop) => shop === "all" || shop === rowShop
