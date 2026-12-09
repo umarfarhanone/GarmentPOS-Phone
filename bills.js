@@ -28,6 +28,34 @@ export function rangeQuery({ from, to, shop = "all", offset = 0 }) {
 		`&select=${BILL_COLS}&order=data->>posted_at.desc.nullslast,key.desc&limit=${PAGE}&offset=${offset}`
 }
 
+/** The newest bills of any date (default: 100 = ten pages of ten). */
+export function latestQuery({ shop = "all", limit = 100 } = {}) {
+	return `${BASE}${shopFilter(shop)}&select=${BILL_COLS}&order=data->>posted_at.desc.nullslast,key.desc&limit=${limit}`
+}
+
+/** Page p (1-based) of a list, 10 a page: { items, page, pages, first, last, total } */
+export function pageOf(list, p, size = 10) {
+	const total = list.length
+	const pages = Math.max(1, Math.ceil(total / size))
+	const page = Math.min(Math.max(1, Math.floor(Number(p) || 1)), pages)
+	const start = (page - 1) * size
+	const items = list.slice(start, start + size)
+	return { items, page, pages, first: total ? start + 1 : 0, last: start + items.length, total }
+}
+
+/** Page buttons to show: 1 … 4 5 [6] 7 8 … 20 (null = a gap) */
+export function pageButtons(page, pages) {
+	if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1)
+	const out = [1]
+	const from = Math.max(2, Math.min(page - 1, pages - 4))
+	const to = Math.min(pages - 1, Math.max(page + 1, 5))
+	if (from > 2) out.push(null)
+	for (let i = from; i <= to; i++) out.push(i)
+	if (to < pages - 1) out.push(null)
+	out.push(pages)
+	return out
+}
+
 /**
  * Bills by number, any date: "2335", "002335", "A-002335", "b 23".
  * Returns { query, shop } (a shop letter typed in front picks that shop), or null.
