@@ -6,6 +6,7 @@
 // phone. Then: sign in once with the shop's cloud login (the same one as the shop
 // computers); the phone stays signed in.
 import * as L from "./logic.js"
+import * as B from "./bills.js"
 
 const CFG_KEY = "gpos_phone_cfg"
 const SESSION_KEY = "gpos_phone_session"
@@ -417,8 +418,142 @@ function billDetail(b) {
 	</div>`
 }
 
+// ---------------------------------------------------------------- all bills (read from the cloud)
+const bills = {
+	range: "today",
+	from: null,
+	to: null,
+	query: "",
+	list: null, // the bills loaded for `loaded`
+	loaded: "", // which ask the list answers
+	busy: false,
+	error: "",
+	limit: 100,
+	details: new Map(), // bill id -> { lines, pay } | { error } | "loading"
+	names: null, // cashier names by identity
+}
+
+function billAsk(d) {
+	const today = (d && d.today) || localToday()
+	const s = B.searchQuery(bills.query, ui.shop)
+	if (bills.query.trim()) return s ? { key: `q|${s.query}`, search: s } : { key: "bad", bad: true }
+	const r = L.ranges(today)[bills.range]
+	const from = r ? r.from : bills.from || today
+	const to = r ? r.to : bills.to || today
+	return { key: `r|${ui.shop}|${from}|${to}`, from, to }
+}
+
+async function loadBills({ force = false } = {}) {
+	const ask = billAsk(ui.summary && ui.summary.data)
+	if (ask.bad) {
+		bills.list = []
+		bills.loaded = ask.key
+		bills.error = ""
+		return paint()
+	}
+	if (!force && (bills.loaded === ask.key || bills.busy === ask.key)) return
+	bills.busy = ask.key
+	bills.error = ""
+	paint()
+	try {
+		if (!bills.names) {
+			const users = await call(B.USERS_QUERY)
+			bills.names = new Map((users || []).map((u) => [`${u.origin}:${u.key}`, u.name || ""]))
+		}
+		let rows = []
+		if (ask.search) {
+			rows = (await call(ask.search.query)) || []
+		} else {
+			for (let offset = 0; offset < 200000; offset += B.PAGE_SIZE) {
+				const page = (await call(B.rangeQuery({ from: ask.from, to: ask.to, shop: ui.shop, offset }))) || []
+				rows = rows.concat(page)
+				if (page.length < B.PAGE_SIZE) break
+			}
+		}
+		if (bills.busy !== ask.key) return // asked for something else meanwhile
+		bills.list = rows.filter(B.isBill).map((r) => B.toBill(r, bills.names))
+		bills.loaded = ask.key
+		bills.limit = 100
+	} catch (err) {
+		if (err.status === 401) {
+			bills.busy = false
+			return paintLogin(err.message === "Sign in" ? "" : err.message)
+		}
+		if (bills.busy === ask.key) bills.error = err.status === 0 ? "No internet: the bills need the internet." : `Could not load the bills (${err.message}).`
+	} finally {
+		if (bills.busy === ask.key) bills.busy = false
+	}
+	paint()
+}
+
+async function loadDetail(id) {
+	if (bills.details.get(id) && bills.details.get(id) !== "loading" && !bills.details.get(id).error) return
+	bills.details.set(id, "loading")
+	paint()
+	try {
+		const [lines, pay] = await Promise.all([call(B.linesQuery(id)), call(B.paysQuery(id))])
+		const vq = B.byIds("variants", (lines || []).map((l) => l.variant), B.VARIANT_COLS)
+		const variants = vq ? (await call(vq)) || [] : []
+		const pq = B.byIds("products", variants.map((v) => v.product), B.PRODUCT_COLS)
+		const products = pq ? (await call(pq)) || [] : []
+		bills.details.set(id, { lines: B.joinLines(lines || [], variants, products), pay: (pay || []).map((p) => [p.method, Number(p.amount) || 0]) })
+	} catch (err) {
+		bills.details.set(id, { error: err.status === 0 ? "No internet" : err.message })
+	}
+	paint()
+}
+
 function screenBills(d) {
-	return billList(L.billsFor(d, ui.shop), `Recent bills · ${SHOP_LABEL[ui.shop]}`)
+	const ask = billAsk(d)
+	const r = L.ranges((d && d.today) || localToday())
+	const fresh = bills.loaded === ask.key && bills.list
+	const list = fresh ? bills.list : []
+	const t = B.sumUp(list)
+	const shown = list.slice(0, bills.limit)
+	const title = ask.search
+		? `Bill number “${esc(bills.query.trim())}”${ask.search.shop !== "all" ? ` · ${SHOP_LABEL[ask.search.shop]}` : ""}`
+		: `${esc(ask.from === ask.to ? L.niceDate(ask.from) : `${L.niceDate(ask.from)} – ${L.niceDate(ask.to)}`)} · ${SHOP_LABEL[ui.shop]}`
+	let body
+	if (ask.bad) body = `<p class="muted">Type a bill number, for example 2335 or A-2335.</p>`
+	else if (bills.error && !fresh) body = `<div class="notice">${esc(bills.error)}</div>`
+	else if (!fresh) body = `<div class="loading">${SPIN}<span>Loading the bills…</span></div>`
+	else if (!list.length) body = `<p class="muted">${ask.search ? "No bill with this number." : "No bills on these days."}</p>`
+	else {
+		body = `<div class="list">${shown.map(billRow).join("")}</div>
+			${list.length > shown.length ? `<button class="btn ghost more" data-act="morebills">Show more (${L.num(list.length - shown.length)} left)</button>` : ""}`
+	}
+	return `
+		<section>
+			<input class="search" id="billq" type="search" inputmode="numeric" placeholder="Search bill number" value="${esc(bills.query)}" autocomplete="off">
+			${bills.query.trim() ? "" : `<div class="chips wrap">${Object.entries(r).map(([k, v]) => `<button class="${bills.range === k ? "on" : ""}" data-billrange="${k}">${v.label}</button>`).join("")}<button class="${bills.range === "custom" ? "on" : ""}" data-billrange="custom">Dates…</button></div>
+			${bills.range === "custom" ? `<div class="dates"><label>From<input type="date" id="bfrom" value="${esc(ask.from)}" max="${esc(localToday())}"></label><label>To<input type="date" id="bto" value="${esc(ask.to)}" max="${esc(localToday())}"></label></div>` : ""}`}
+			<h2>${title}</h2>
+			${fresh && list.length ? `<div class="grid">
+				${stat("Sales", L.money(t.net), `${L.num(t.bills)} bill${t.bills === 1 ? "" : "s"} · ${L.num(t.pieces)} pcs`, "hero")}
+				${stat("Returns", L.money(t.returned), `${L.num(t.returns)} return${t.returns === 1 ? "" : "s"}${t.voids ? ` · ${L.num(t.voids)} void` : ""}`)}
+			</div>` : ""}
+		</section>
+		${body}`
+}
+
+function billRow(b) {
+	const key = `bill:${b.id}`
+	const open = ui.open.has(key)
+	const det = bills.details.get(b.id)
+	let inner = ""
+	if (open) {
+		if (!det || det === "loading") inner = `<div class="bill"><div class="muted small">${SPIN} Loading the items…</div></div>`
+		else if (det.error) inner = `<div class="bill"><div class="muted small">Could not load the items (${esc(det.error)}). Tap the bill again.</div></div>`
+		else inner = billDetail(Object.assign({}, b, det))
+	}
+	return `<div class="item ${open ? "open" : ""} ${b.void ? "void" : ""}">
+		<button class="item-head" data-bill="${esc(b.id)}">
+			<div class="item-main"><div class="title">${esc(b.no)} ${b.type === "return" ? `<span class="pill">return</span>` : ""}${b.void ? `<span class="pill bad">void</span>` : ""}</div>
+			<div class="muted small">${esc(L.billTime(b.at))}${b.cashier ? ` · ${esc(b.cashier)}` : ""} · ${L.num(b.qty)} pcs</div></div>
+			<div class="amount ${b.type === "return" ? "bad" : ""}">${b.type === "return" ? "−" : ""}${L.money(b.total)}</div>
+		</button>
+		${inner}
+	</div>`
 }
 
 function screenReports(d) {
@@ -469,7 +604,7 @@ function paint() {
 	}
 	app().innerHTML = `${header(s)}<main>${body}<div class="foot">Promettis · Garment POS Online<br><button class="link" data-act="signout">Sign out</button></div></main>${tabs()}`
 	window.scrollTo(0, scrollY)
-	const q = $("#q")
+	const q = $("#q") || $("#billq")
 	if (q && document.activeElement !== q && ui.focusSearch) {
 		q.focus()
 		q.setSelectionRange(q.value.length, q.value.length)
@@ -485,12 +620,34 @@ document.addEventListener("click", (e) => {
 		store.set("gpos_phone_shop", ui.shop)
 		ui.limit = 60
 		paint()
+		if (ui.tab === "bills") loadBills()
 	} else if (b.dataset.tab) {
 		ui.tab = b.dataset.tab
 		ui.open.clear()
 		ui.limit = 60
 		paint()
 		window.scrollTo(0, 0)
+		if (ui.tab === "bills") loadBills({ force: true })
+	} else if (b.dataset.billrange) {
+		bills.range = b.dataset.billrange
+		if (bills.range === "custom" && !bills.from) {
+			const today = (ui.summary && ui.summary.data && ui.summary.data.today) || localToday()
+			bills.from = L.monthStart(today)
+			bills.to = today
+		}
+		paint()
+		loadBills()
+	} else if (b.dataset.bill) {
+		const k = `bill:${b.dataset.bill}`
+		if (ui.open.has(k)) ui.open.delete(k)
+		else {
+			ui.open.add(k)
+			loadDetail(b.dataset.bill)
+		}
+		paint()
+	} else if (b.dataset.act === "morebills") {
+		bills.limit += 200
+		paint()
 	} else if (b.dataset.filter) {
 		ui.filter = b.dataset.filter
 		ui.limit = 60
@@ -505,6 +662,7 @@ document.addEventListener("click", (e) => {
 		paint()
 	} else if (b.dataset.act === "refresh") {
 		load()
+		if (ui.tab === "bills") loadBills({ force: true })
 	} else if (b.dataset.act === "theme") {
 		toggleTheme()
 		for (const el of document.querySelectorAll('[data-act="theme"]')) {
@@ -534,10 +692,25 @@ document.addEventListener("input", (e) => {
 			paint()
 			ui.focusSearch = false
 		}, 250)
+	} else if (e.target.id === "billq") {
+		bills.query = e.target.value
+		clearTimeout(typing)
+		typing = setTimeout(() => {
+			ui.focusSearch = true
+			paint()
+			ui.focusSearch = false
+			loadBills()
+		}, 450)
 	}
 })
 document.addEventListener("change", (e) => {
-	if (e.target.id === "from" || e.target.id === "to") {
+	if (e.target.id === "bfrom" || e.target.id === "bto") {
+		bills.from = $("#bfrom").value || bills.from
+		bills.to = $("#bto").value || bills.to
+		if (bills.from > bills.to) [bills.from, bills.to] = [bills.to, bills.from]
+		paint()
+		loadBills()
+	} else if (e.target.id === "from" || e.target.id === "to") {
 		ui.from = $("#from").value
 		ui.to = $("#to").value
 		if (ui.from > ui.to) [ui.from, ui.to] = [ui.to, ui.from]
