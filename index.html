@@ -9,11 +9,15 @@
 	<meta name="apple-mobile-web-app-status-bar-style" content="default">
 	<meta name="apple-mobile-web-app-title" content="My Shops">
 	<meta name="referrer" content="no-referrer">
-	<title>My Shops · Garment POS</title>
+	<title>My Shops · ZYYN STORE</title>
 	<link rel="manifest" href="manifest.webmanifest">
 	<link rel="icon" href="icon-192.png">
 	<link rel="apple-touch-icon" href="icon-192.png">
 	<link rel="stylesheet" href="app.css">
+	<script>
+		// light unless the owner chose dark on this phone (set before drawing: no flash)
+		try { document.documentElement.dataset.theme = localStorage.getItem("gpos_phone_theme") === "dark" ? "dark" : "light" } catch (_) { document.documentElement.dataset.theme = "light" }
+	</script>
 </head>
 <body>
 	<div id="app"><div class="loading"><span>Loading…</span></div></div>
