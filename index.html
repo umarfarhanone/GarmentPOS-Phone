@@ -17,6 +17,7 @@
 	<script>
 		// light unless the owner chose dark on this phone (set before drawing: no flash)
 		try { document.documentElement.dataset.theme = localStorage.getItem("gpos_phone_theme") === "dark" ? "dark" : "light" } catch (_) { document.documentElement.dataset.theme = "light" }
+		if (document.documentElement.dataset.theme === "dark") document.querySelector('meta[name="theme-color"]').content = "#3730a3"
 	</script>
 </head>
 <body>
