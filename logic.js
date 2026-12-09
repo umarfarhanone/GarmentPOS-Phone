@@ -85,13 +85,11 @@ export function totals(data, { from, to, shop = "all" }) {
 	return t
 }
 
-/** Stock totals for a shop. */
-export function stockTotals(data, shop = "all") {
+/** Stock totals. The two shops share one stock: the same for every shop picked. */
+export function stockTotals(data, _shop = "all") {
 	const tt = (data && data.stock && data.stock.totals) || {}
 	const a = tt.A || { pieces: 0, cost: 0, retail: 0 }
 	const b = tt.B || { pieces: 0, cost: 0, retail: 0 }
-	if (shop === "A") return a
-	if (shop === "B") return b
 	return { pieces: a.pieces + b.pieces, cost: a.cost + b.cost, retail: a.retail + b.retail }
 }
 
@@ -101,13 +99,13 @@ const norm = (s) => String(s || "").toLowerCase()
  * Garments with their sizes for a shop, searched (code, name, colour, category, size)
  * and filtered: 'all' | 'in' (has pieces) | 'out' (sold out).
  */
-export function stockList(data, { shop = "all", query = "", filter = "all" } = {}) {
+export function stockList(data, { query = "", filter = "all" } = {}) {
 	const st = (data && data.stock) || { styles: [], sizes: [] }
 	const groups = st.styles.map(([code, description, color, category]) => ({ code, description, color, category, total: 0, sizes: [] }))
 	for (const [i, size, price, qa, qb] of st.sizes) {
 		const g = groups[i]
 		if (!g) continue
-		const q = shop === "A" ? qa : shop === "B" ? qb : qa + qb
+		const q = qa + qb // one stock for both shops
 		g.sizes.push({ size, price, qa, qb, q })
 		g.total += q
 	}
