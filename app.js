@@ -318,7 +318,7 @@ function screenStock(d) {
 	const st = L.stockTotals(d, ui.shop)
 	const list = L.stockList(d, { shop: ui.shop, query: ui.query, filter: ui.filter })
 	const shown = list.slice(0, ui.limit)
-	const both = ui.shop === "all"
+	const both = false // one stock for both shops: no Shop 1 / Shop 2 columns
 	return `
 		<section>
 			<div class="grid three">
