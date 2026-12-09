@@ -186,7 +186,7 @@ const app = () => $("#app")
 /** The shops' name the phone saw last ("ZYYN STORE"), else the program's name. */
 function lastTitle() {
 	const last = store.get(LAST_KEY)
-	return (last && last.data && last.data.title) || "Garment POS"
+	return (last && last.data && last.data.title) || "ZYYN STORE"
 }
 
 function paintNoLink() {
@@ -194,7 +194,7 @@ function paintNoLink() {
 		<div class="center-card">
 			${themeButton("theme-corner")}
 			<div class="logo">${ICON}</div>
-			<h1>Garment POS</h1>
+			<h1>ZYYN STORE</h1>
 			<p class="muted">Open this app with the link from your shop computer:</p>
 			<p><b>Settings &gt; Cloud sync &gt; Owner's phone</b></p>
 			<p class="muted small">Scan the QR code there with your phone's camera, or send the link to yourself.</p>
@@ -232,7 +232,8 @@ function paintLogin(message = "") {
 function header(s) {
 	const d = s && s.data
 	// "ZYYN STORE", with (A) / (B) while one shop is shown
-	const base = (d && d.title) || (d && d.shops && d.shops.A ? d.shops.A.name : "") || "Garment POS"
+	// the store is ZYYN STORE (a shop computer not yet updated still sends its old shop name)
+	const base = (d && d.title) || "ZYYN STORE"
 	const name = ui.shop === "A" || ui.shop === "B" ? `${base} (${ui.shop})` : base
 	const seen = (code) => {
 		const iso = s && s.seen[code]
