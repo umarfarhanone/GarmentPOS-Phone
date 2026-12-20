@@ -2,7 +2,7 @@
 // The data is the summary each shop computer puts in the cloud (table gpos_summary):
 //   days     [date, shop, sales, cost, bills, returns, return_amount, pieces, cash]
 //   salaries [date, amount]
-//   stock    { styles: [code, description, color, category], sizes: [style#, size, price, qtyA, qtyB], totals }
+//   stock    { styles: [code, description, color, category], sizes: [style#, size, price, qtyA, qtyB, unitCost], totals }
 //   bills    [{ no, shop, type, void, at, total, qty, discount, cashier, lines, pay }]
 //   best30   [code, description, color, qtyA, qtyB, amountA, amountB]
 //   low      [description, size, on hand, sold in 30 days, days of cover]
@@ -128,11 +128,11 @@ const norm = (s) => String(s || "").toLowerCase()
 export function stockList(data, { query = "", filter = "all" } = {}) {
 	const st = (data && data.stock) || { styles: [], sizes: [] }
 	const groups = st.styles.map(([code, description, color, category]) => ({ code, description, color, category, total: 0, sizes: [] }))
-	for (const [i, size, price, qa, qb] of st.sizes) {
+	for (const [i, size, price, qa, qb, unitCost = null] of st.sizes) {
 		const g = groups[i]
 		if (!g) continue
 		const q = qa + qb // one stock for both shops
-		g.sizes.push({ size, price, qa, qb, q })
+		g.sizes.push({ size, price, unitCost, qa, qb, q })
 		g.total += q
 	}
 	const words = norm(query).split(/\s+/).filter(Boolean)
