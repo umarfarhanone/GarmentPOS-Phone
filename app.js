@@ -348,7 +348,6 @@ function screenStock(d) {
 	const st = L.stockTotals(d, ui.shop)
 	const list = L.stockList(d, { shop: ui.shop, query: ui.query, filter: ui.filter })
 	const shown = list.slice(0, ui.limit)
-	const both = false // one stock for both shops: no Shop 1 / Shop 2 columns
 	return `
 		<section>
 			<div class="grid">
@@ -371,8 +370,8 @@ function screenStock(d) {
 							<div class="muted small">${esc(g.description)} · ${esc(g.category)}</div></div>
 							<div class="qty ${g.total > 0 ? "" : "zero"}">${L.num(g.total)}<span>pcs</span></div>
 						</button>
-						${open ? `<table class="sizes"><thead><tr><th>Size</th><th>Price</th>${both ? "<th>Shop 1</th><th>Shop 2</th>" : ""}<th>Pieces</th></tr></thead><tbody>
-							${g.sizes.map((s) => `<tr class="${s.q > 0 ? "" : "zero"}"><td>${esc(s.size)}</td><td>${L.num(s.price)}</td>${both ? `<td>${L.num(s.qa)}</td><td>${L.num(s.qb)}</td>` : ""}<td><b>${L.num(s.q)}</b></td></tr>`).join("")}
+						${open ? `<table class="sizes"><thead><tr><th>Size</th><th>Buy price</th><th>Sale price</th><th>Pieces</th></tr></thead><tbody>
+							${g.sizes.map((s) => `<tr class="${s.q > 0 ? "" : "zero"}"><td>${esc(s.size)}</td><td>${s.unitCost == null ? "&mdash;" : s.unitCost.toLocaleString("en-PK")}</td><td>${Number(s.price).toLocaleString("en-PK")}</td><td><b>${L.num(s.q)}</b></td></tr>`).join("")}
 						</tbody></table>` : ""}
 					</div>`
 				})
